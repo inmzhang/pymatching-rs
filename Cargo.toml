@@ -1,0 +1,13 @@
+[workspace]
+members = ["crates/pymatching", "crates/pymatching-cxx"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/inm/pymatching-rs"
+
+[workspace.metadata.pymatching]
+upstream_url = "https://github.com/oscarhiggott/PyMatching.git"
+pinned_commit = "c60642af5a5b342d633e2e2b818b9fdb9696e828"
+doc_url = "https://pymatching.readthedocs.io/en/stable/api.html"

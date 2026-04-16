@@ -1,0 +1,23 @@
+name: Changelog
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  changelog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install git-cliff
+        run: cargo install git-cliff --locked
+      - name: Generate changelog preview
+        run: git-cliff --config cliff.toml --unreleased --strip header > CHANGELOG.preview.md
+      - name: Upload preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: changelog-preview
+          path: CHANGELOG.preview.md

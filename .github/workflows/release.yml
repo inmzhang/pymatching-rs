@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Resolve Stim vendor dir
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fetch
+          STIM_VENDOR_DIR="$(python -m tools.pymatching_api_inventory --stim-vendor-dir)"
+          echo "PYMATCHING_RS_STIM_VENDOR_DIR=$STIM_VENDOR_DIR" >> "$GITHUB_ENV"
+      - name: Verify release inputs
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --all-features -- -D warnings
+          cargo test --workspace --all-features
+          cargo test --doc -p pymatching
+          python -m unittest tools.tests.test_pymatching_api_inventory tools.tests.test_pymatching_rust_parity_audit
+          python -m tools.pymatching_rust_parity_audit
+          git diff --check
+      - name: Install git-cliff
+        run: cargo install git-cliff --locked
+      - name: Generate release notes
+        run: git-cliff --config cliff.toml --current --strip header > RELEASE_NOTES.md
+      - name: Package workspace crates
+        run: |
+          cargo package -p pymatching --allow-dirty
+          cargo package -p pymatching-cxx --allow-dirty
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: RELEASE_NOTES.md

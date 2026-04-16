@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Resolve Stim vendor dir
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fetch
+          STIM_VENDOR_DIR="$(python -m tools.pymatching_api_inventory --stim-vendor-dir)"
+          echo "PYMATCHING_RS_STIM_VENDOR_DIR=$STIM_VENDOR_DIR" >> "$GITHUB_ENV"
+      - name: cargo fmt
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: cargo test
+        run: cargo test --workspace --all-features
+      - name: cargo doc tests
+        run: cargo test --doc -p pymatching
+      - name: parity tool tests
+        run: python -m unittest tools.tests.test_pymatching_api_inventory tools.tests.test_pymatching_rust_parity_audit
+      - name: parity audit
+        run: python -m tools.pymatching_rust_parity_audit
+      - name: whitespace and merge marker check
+        run: git diff --check

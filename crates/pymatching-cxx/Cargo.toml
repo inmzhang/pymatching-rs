@@ -1,0 +1,36 @@
+[package]
+name = "pymatching-cxx"
+version = "0.1.0"
+edition = "2021"
+include = [
+    "Cargo.toml",
+    "README.md",
+    "build.rs",
+    "include/**",
+    "src/**",
+    "vendor/pymatching_source_files.txt",
+    "vendor/pymatching/src/pymatching/rand/rand_gen.h",
+    "vendor/pymatching/src/pymatching/sparse_blossom/arena.h",
+    "vendor/pymatching/src/pymatching/sparse_blossom/ints.h",
+    "vendor/pymatching/src/pymatching/sparse_blossom/driver/*.h",
+    "vendor/pymatching/src/pymatching/sparse_blossom/driver/user_graph.cc",
+    "vendor/pymatching/src/pymatching/sparse_blossom/driver/mwpm_decoding.cc",
+    "vendor/pymatching/src/pymatching/sparse_blossom/flooder/*.h",
+    "vendor/pymatching/src/pymatching/sparse_blossom/flooder/graph.cc",
+    "vendor/pymatching/src/pymatching/sparse_blossom/flooder/graph_flooder.cc",
+    "vendor/pymatching/src/pymatching/sparse_blossom/flooder_matcher_interop/*.h",
+    "vendor/pymatching/src/pymatching/sparse_blossom/flooder_matcher_interop/varying.inl",
+    "vendor/pymatching/src/pymatching/sparse_blossom/matcher/*.h",
+    "vendor/pymatching/src/pymatching/sparse_blossom/matcher/mwpm.cc",
+    "vendor/pymatching/src/pymatching/sparse_blossom/search/*.h",
+    "vendor/pymatching/src/pymatching/sparse_blossom/search/search_flooder.cc",
+    "vendor/pymatching/src/pymatching/sparse_blossom/tracker/*.h",
+    "!vendor/pymatching/README.md",
+    "!vendor/pymatching/benchmarks/**",
+]
+
+[dependencies]
+cxx = "1"
+
+[build-dependencies]
+cxx-build = "1"

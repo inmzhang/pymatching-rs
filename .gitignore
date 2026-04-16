@@ -6,3 +6,8 @@
 /AGENTS.md
 /CLAUDE.md
 /GEMINI.md
+
+# Local build and cache artifacts
+/target/
+/Cargo.lock
+__pycache__/
