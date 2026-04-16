@@ -1,0 +1,8 @@
+# Local agent workflow artifacts
+/docs/superpowers/
+/.codex/
+/.agents/
+/.worktrees/
+/AGENTS.md
+/CLAUDE.md
+/GEMINI.md
