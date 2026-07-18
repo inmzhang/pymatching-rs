@@ -23,7 +23,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          submodules: recursive
+          submodules: true
       - uses: dtolnay/rust-toolchain@stable
       - name: Open release PR
         uses: release-plz/action@v0.5
@@ -54,9 +54,12 @@ jobs:
             lib_name: pymatching.lib
             asset: pymatching-cxx-libpymatching-x86_64-pc-windows-msvc.lib
     steps:
+      - name: Enable Git long paths
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
       - uses: actions/checkout@v7
         with:
-          submodules: recursive
+          submodules: true
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build static PyMatching library
@@ -90,7 +93,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          submodules: recursive
+          submodules: true
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/download-artifact@v8
