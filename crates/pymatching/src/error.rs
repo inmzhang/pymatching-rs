@@ -1,12 +1,29 @@
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
+/// Error returned by safe matching-graph and decoder operations.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MatchingError {
-    InvalidProbability { probability: f64 },
-    MissingEdge { node1: usize, node2: usize },
-    MissingBoundaryEdge { node: usize },
+    /// An edge or check-matrix probability was outside `0.0..=1.0`.
+    InvalidProbability {
+        /// The rejected probability.
+        probability: f64,
+    },
+    /// The requested ordinary edge is not in the graph.
+    MissingEdge {
+        /// First requested endpoint.
+        node1: usize,
+        /// Second requested endpoint.
+        node2: usize,
+    },
+    /// The requested virtual-boundary edge is not in the graph.
+    MissingBoundaryEdge {
+        /// Requested detector endpoint.
+        node: usize,
+    },
+    /// A Rust adapter or helper received invalid input.
     InvalidInput(&'static str),
+    /// The native PyMatching bridge rejected an operation.
     Upstream(String),
 }
 
@@ -33,4 +50,5 @@ impl Display for MatchingError {
 
 impl Error for MatchingError {}
 
+/// Result type used by the safe `pymatching` API.
 pub type Result<T> = std::result::Result<T, MatchingError>;

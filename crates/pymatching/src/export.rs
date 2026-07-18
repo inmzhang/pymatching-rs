@@ -27,6 +27,13 @@ pub(crate) fn is_virtual_boundary_marker(node1: usize, node2: usize, edge: &Edge
 
 #[cfg(feature = "rustworkx")]
 impl Matching {
+    /// Exports the decoding graph as a `rustworkx-core` undirected graph.
+    ///
+    /// Node weights are `true` for explicit boundary nodes. If virtual-boundary
+    /// edges exist, the exported graph includes a marked sentinel node so that
+    /// [`Matching::load_rustworkx`] can round-trip them losslessly.
+    ///
+    /// This method is available with the `rustworkx` Cargo feature.
     pub fn to_rustworkx(&self) -> Result<UnGraph<bool, EdgeData>> {
         let boundary: HashSet<_> = self.boundary().collect();
         let edges = self.edges();

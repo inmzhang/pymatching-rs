@@ -38,6 +38,18 @@ mod ffi {
         has_weight: bool,
     }
 
+    struct GapDecodeResult {
+        prediction: Vec<u8>,
+        gaps: Vec<f64>,
+    }
+
+    struct GapBatchDecodeResult {
+        predictions: Vec<u8>,
+        gaps: Vec<f64>,
+        rows: u64,
+        cols: u64,
+    }
+
     struct BatchDecodeResult {
         predictions: Vec<u8>,
         prediction_rows: u64,
@@ -143,6 +155,18 @@ mod ffi {
             config: &DecodeConfig,
         ) -> Result<DecodeResult>;
         #[namespace = "pymatching_rs"]
+        fn matching_decode_gap(
+            matching: &MatchingHandle,
+            syndrome: &[u8],
+        ) -> Result<GapDecodeResult>;
+        #[namespace = "pymatching_rs"]
+        fn matching_decode_gap_batch(
+            matching: &MatchingHandle,
+            shots: &[u8],
+            num_rows: u64,
+            num_cols: u64,
+        ) -> Result<GapBatchDecodeResult>;
+        #[namespace = "pymatching_rs"]
         fn matching_decode_batch(
             matching: &MatchingHandle,
             shots: &[u8],
@@ -244,6 +268,20 @@ pub struct DecodeResult {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct GapDecodeResult {
+    pub prediction: Vec<u8>,
+    pub gaps: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GapBatchDecodeResult {
+    pub predictions: Vec<u8>,
+    pub gaps: Vec<f64>,
+    pub rows: u64,
+    pub cols: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct BatchDecodeResult {
     pub predictions: Vec<u8>,
     pub prediction_rows: u64,
@@ -279,6 +317,36 @@ pub struct RawMatchingHandle {
     inner: cxx::UniquePtr<ffi::MatchingHandle>,
 }
 
+fn edge_record_from_ffi(record: ffi::EdgeRecord) -> EdgeRecord {
+    EdgeRecord {
+        node1: record.node1,
+        node2: record.node2,
+        fault_ids: record.fault_ids,
+        weight: record.weight,
+        error_probability: record.error_probability,
+        is_boundary: record.is_boundary,
+    }
+}
+
+fn int64_matrix_from_ffi(matrix: ffi::Int64Matrix) -> Int64Matrix {
+    Int64Matrix {
+        data: matrix.data,
+        rows: matrix.rows,
+        cols: matrix.cols,
+    }
+}
+
+impl DecodeConfig {
+    fn into_ffi(self) -> ffi::DecodeConfig {
+        ffi::DecodeConfig {
+            return_weight: self.return_weight,
+            bit_packed_shots: self.bit_packed_shots,
+            bit_packed_predictions: self.bit_packed_predictions,
+            enable_correlations: self.enable_correlations,
+        }
+    }
+}
+
 impl Default for RawMatchingHandle {
     fn default() -> Self {
         Self {
@@ -288,6 +356,12 @@ impl Default for RawMatchingHandle {
 }
 
 impl RawMatchingHandle {
+    fn handle(&self) -> &ffi::MatchingHandle {
+        self.inner
+            .as_ref()
+            .expect("matching handle bridge should always construct")
+    }
+
     #[must_use]
     pub fn with_num_nodes(num_nodes: usize) -> Self {
         Self {
@@ -370,65 +444,37 @@ impl RawMatchingHandle {
 
     #[must_use]
     pub fn has_edge(&self, node1: usize, node2: usize) -> bool {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
-        ffi::matching_has_edge(matching, node1 as u64, node2 as u64)
+        ffi::matching_has_edge(self.handle(), node1 as u64, node2 as u64)
     }
 
     #[must_use]
     pub fn has_boundary_edge(&self, node: usize) -> bool {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
-        ffi::matching_has_boundary_edge(matching, node as u64)
+        ffi::matching_has_boundary_edge(self.handle(), node as u64)
     }
 
     #[must_use]
     pub fn num_nodes(&self) -> usize {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
-        ffi::matching_num_nodes(matching) as usize
+        ffi::matching_num_nodes(self.handle()) as usize
     }
 
     #[must_use]
     pub fn num_edges(&self) -> usize {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
-        ffi::matching_num_edges(matching) as usize
+        ffi::matching_num_edges(self.handle()) as usize
     }
 
     #[must_use]
     pub fn num_fault_ids(&self) -> usize {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
-        ffi::matching_num_fault_ids(matching) as usize
+        ffi::matching_num_fault_ids(self.handle()) as usize
     }
 
     #[must_use]
     pub fn num_detectors(&self) -> usize {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
-        ffi::matching_num_detectors(matching) as usize
+        ffi::matching_num_detectors(self.handle()) as usize
     }
 
     #[must_use]
     pub fn boundary_nodes(&self) -> Vec<usize> {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
-        ffi::matching_boundary_nodes(matching)
+        ffi::matching_boundary_nodes(self.handle())
             .into_iter()
             .map(|node| node as usize)
             .collect()
@@ -436,20 +482,9 @@ impl RawMatchingHandle {
 
     #[must_use]
     pub fn edges(&self) -> Vec<EdgeRecord> {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
-        ffi::matching_edges(matching)
+        ffi::matching_edges(self.handle())
             .into_iter()
-            .map(|record| EdgeRecord {
-                node1: record.node1,
-                node2: record.node2,
-                fault_ids: record.fault_ids,
-                weight: record.weight,
-                error_probability: record.error_probability,
-                is_boundary: record.is_boundary,
-            })
+            .map(edge_record_from_ffi)
             .collect()
     }
 
@@ -458,44 +493,18 @@ impl RawMatchingHandle {
         node1: usize,
         node2: usize,
     ) -> std::result::Result<EdgeRecord, cxx::Exception> {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
-        ffi::matching_edge_data(matching, node1 as u64, node2 as u64).map(|record| EdgeRecord {
-            node1: record.node1,
-            node2: record.node2,
-            fault_ids: record.fault_ids,
-            weight: record.weight,
-            error_probability: record.error_probability,
-            is_boundary: record.is_boundary,
-        })
+        ffi::matching_edge_data(self.handle(), node1 as u64, node2 as u64).map(edge_record_from_ffi)
     }
 
     pub fn boundary_edge_data(
         &self,
         node: usize,
     ) -> std::result::Result<EdgeRecord, cxx::Exception> {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
-        ffi::matching_boundary_edge_data(matching, node as u64).map(|record| EdgeRecord {
-            node1: record.node1,
-            node2: record.node2,
-            fault_ids: record.fault_ids,
-            weight: record.weight,
-            error_probability: record.error_probability,
-            is_boundary: record.is_boundary,
-        })
+        ffi::matching_boundary_edge_data(self.handle(), node as u64).map(edge_record_from_ffi)
     }
 
     pub fn decode(&self, syndrome: &[u8]) -> std::result::Result<Vec<u8>, cxx::Exception> {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
-        ffi::matching_decode(matching, syndrome)
+        ffi::matching_decode(self.handle(), syndrome)
     }
 
     pub fn decode_with_config(
@@ -503,25 +512,39 @@ impl RawMatchingHandle {
         syndrome: &[u8],
         config: DecodeConfig,
     ) -> std::result::Result<DecodeResult, cxx::Exception> {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
-        ffi::matching_decode_with_config(
-            matching,
-            syndrome,
-            &ffi::DecodeConfig {
-                return_weight: config.return_weight,
-                bit_packed_shots: config.bit_packed_shots,
-                bit_packed_predictions: config.bit_packed_predictions,
-                enable_correlations: config.enable_correlations,
+        ffi::matching_decode_with_config(self.handle(), syndrome, &config.into_ffi()).map(
+            |result| DecodeResult {
+                prediction: result.prediction,
+                weight: result.weight,
+                has_weight: result.has_weight,
             },
         )
-        .map(|result| DecodeResult {
+    }
+
+    pub fn decode_gap(
+        &self,
+        syndrome: &[u8],
+    ) -> std::result::Result<GapDecodeResult, cxx::Exception> {
+        ffi::matching_decode_gap(self.handle(), syndrome).map(|result| GapDecodeResult {
             prediction: result.prediction,
-            weight: result.weight,
-            has_weight: result.has_weight,
+            gaps: result.gaps,
         })
+    }
+
+    pub fn decode_gap_batch(
+        &self,
+        shots: &[u8],
+        num_rows: usize,
+        num_cols: usize,
+    ) -> std::result::Result<GapBatchDecodeResult, cxx::Exception> {
+        ffi::matching_decode_gap_batch(self.handle(), shots, num_rows as u64, num_cols as u64).map(
+            |result| GapBatchDecodeResult {
+                predictions: result.predictions,
+                gaps: result.gaps,
+                rows: result.rows,
+                cols: result.cols,
+            },
+        )
     }
 
     pub fn decode_batch(
@@ -531,21 +554,12 @@ impl RawMatchingHandle {
         num_cols: usize,
         config: DecodeConfig,
     ) -> std::result::Result<BatchDecodeResult, cxx::Exception> {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
         ffi::matching_decode_batch(
-            matching,
+            self.handle(),
             shots,
             num_rows as u64,
             num_cols as u64,
-            &ffi::DecodeConfig {
-                return_weight: config.return_weight,
-                bit_packed_shots: config.bit_packed_shots,
-                bit_packed_predictions: config.bit_packed_predictions,
-                enable_correlations: config.enable_correlations,
-            },
+            &config.into_ffi(),
         )
         .map(|result| BatchDecodeResult {
             predictions: result.predictions,
@@ -561,42 +575,22 @@ impl RawMatchingHandle {
         syndrome: &[u8],
         enable_correlations: bool,
     ) -> std::result::Result<Int64Matrix, cxx::Exception> {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
-        ffi::matching_decode_to_edges_array(matching, syndrome, enable_correlations).map(|matrix| {
-            Int64Matrix {
-                data: matrix.data,
-                rows: matrix.rows,
-                cols: matrix.cols,
-            }
-        })
+        ffi::matching_decode_to_edges_array(self.handle(), syndrome, enable_correlations)
+            .map(int64_matrix_from_ffi)
     }
 
     pub fn decode_to_matched_dets_array(
         &self,
         syndrome: &[u8],
     ) -> std::result::Result<Int64Matrix, cxx::Exception> {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
-        ffi::matching_decode_to_matched_dets_array(matching, syndrome).map(|matrix| Int64Matrix {
-            data: matrix.data,
-            rows: matrix.rows,
-            cols: matrix.cols,
-        })
+        ffi::matching_decode_to_matched_dets_array(self.handle(), syndrome)
+            .map(int64_matrix_from_ffi)
     }
 
     pub fn add_noise(&self, seed: Option<u64>) -> std::result::Result<NoiseResult, cxx::Exception> {
-        let matching = self
-            .inner
-            .as_ref()
-            .expect("matching handle bridge should always construct");
         let result = match seed {
-            Some(seed) => ffi::matching_add_noise_with_seed(matching, seed),
-            None => ffi::matching_add_noise(matching),
+            Some(seed) => ffi::matching_add_noise_with_seed(self.handle(), seed),
+            None => ffi::matching_add_noise(self.handle()),
         }?;
         Ok(NoiseResult {
             errors: result.errors,

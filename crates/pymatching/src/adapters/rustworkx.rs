@@ -18,6 +18,15 @@ fn virtual_boundary_nodes(graph: &UnGraph<bool, EdgeData>) -> HashSet<usize> {
 }
 
 impl Matching {
+    /// Replaces this decoder with a `rustworkx-core` undirected graph.
+    ///
+    /// Node weights mark explicit boundary nodes. Edge weights are copied as
+    /// [`EdgeData`]. The virtual-boundary sentinel emitted by
+    /// [`Matching::to_rustworkx`] is recognized and converted back into virtual
+    /// boundary edges. Loading is transactional: an error leaves this matching
+    /// unchanged.
+    ///
+    /// This method is available with the `rustworkx` Cargo feature.
     pub fn load_rustworkx(&mut self, graph: &UnGraph<bool, EdgeData>) -> Result<()> {
         let virtual_boundary_nodes = virtual_boundary_nodes(graph);
         let mut node_map = vec![None; graph.node_count()];

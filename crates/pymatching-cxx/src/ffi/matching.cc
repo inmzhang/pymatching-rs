@@ -8,12 +8,15 @@
 #include <atomic>
 #include <chrono>
 #include <climits>
+#include <cmath>
 #include <limits>
 #include <mutex>
+#include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
-#include <set>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace pymatching_rs {
@@ -58,6 +61,211 @@ auto collect_detection_events(pm::UserGraph& graph, rust::Slice<const std::uint8
     }
   }
   return detection_events;
+}
+
+template <typename T>
+auto to_rust_vec(const std::vector<T>& values) -> rust::Vec<T> {
+  rust::Vec<T> result;
+  result.reserve(values.size());
+  for (const auto& value : values) result.push_back(value);
+  return result;
+}
+
+struct GapState {
+  pm::UserGraph graph;
+  std::vector<std::uint8_t> detector_mask;
+  std::vector<std::uint8_t> detector_potential;
+  std::size_t virtual_zero = 0;
+  std::size_t virtual_one = 0;
+};
+
+struct GapNativeResult {
+  std::vector<std::uint8_t> prediction;
+  std::vector<double> gaps;
+};
+
+auto component_observable_parity(
+    std::span<const stim::DemTarget> component,
+    std::size_t observable) -> std::uint8_t {
+  std::uint8_t parity = 0;
+  for (const auto& target : component) {
+    if (target.is_observable_id() && target.raw_id() == observable) parity ^= 1;
+  }
+  return parity;
+}
+
+struct BoundaryComponent {
+  std::size_t detector;
+  std::uint8_t observable_parity;
+};
+
+auto make_gap_state(
+    const stim::DetectorErrorModel& flat,
+    std::size_t observable,
+    bool enable_correlations)
+    -> std::unique_ptr<GapState> {
+  const std::size_t num_detectors = flat.count_detectors();
+  std::vector<std::vector<std::pair<std::size_t, std::uint8_t>>> adjacency(num_detectors);
+  std::vector<BoundaryComponent> boundary_components;
+
+  for (const auto& instruction : flat.instructions) {
+    if (instruction.type != stim::DemInstructionType::DEM_ERROR || instruction.arg_data[0] <= 0) {
+      continue;
+    }
+    instruction.for_separated_targets([&](std::span<const stim::DemTarget> component) {
+      std::vector<std::size_t> detectors;
+      for (const auto& target : component) {
+        if (target.is_relative_detector_id()) detectors.push_back(target.raw_id());
+      }
+      const auto parity = component_observable_parity(component, observable);
+      if (detectors.size() == 2) {
+        adjacency[detectors[0]].push_back({detectors[1], parity});
+        adjacency[detectors[1]].push_back({detectors[0], parity});
+      } else if (detectors.size() == 1) {
+        boundary_components.push_back({detectors[0], parity});
+      } else if (detectors.empty() && parity != 0) {
+        throw std::invalid_argument(
+            "gap decoding cannot infer a cut for an undetectable logical error");
+      } else if (detectors.size() > 2) {
+        throw std::invalid_argument("gap decoding requires a graphlike detector error model");
+      }
+    });
+  }
+
+  std::vector<std::size_t> components(num_detectors, SIZE_MAX);
+  std::vector<std::uint8_t> potentials(num_detectors, 0);
+  std::size_t num_components = 0;
+  for (std::size_t root = 0; root < num_detectors; root++) {
+    if (components[root] != SIZE_MAX) continue;
+    components[root] = num_components;
+    std::vector<std::size_t> stack{root};
+    while (!stack.empty()) {
+      const auto detector = stack.back();
+      stack.pop_back();
+      for (const auto& [neighbor, edge_parity] : adjacency[detector]) {
+        const auto expected = potentials[detector] ^ edge_parity;
+        if (components[neighbor] == SIZE_MAX) {
+          components[neighbor] = num_components;
+          potentials[neighbor] = expected;
+          stack.push_back(neighbor);
+        } else if (potentials[neighbor] != expected) {
+          throw std::invalid_argument(
+              "gap decoding requires each logical observable to define a graph cut");
+        }
+      }
+    }
+    num_components++;
+  }
+
+  std::vector<std::uint8_t> boundary_sides(num_components, 0);
+  for (const auto& boundary : boundary_components) {
+    const auto side = potentials[boundary.detector] ^ boundary.observable_parity;
+    boundary_sides[components[boundary.detector]] |= static_cast<std::uint8_t>(1 << side);
+  }
+  std::size_t relevant_component = SIZE_MAX;
+  for (std::size_t component = 0; component < num_components; component++) {
+    if (boundary_sides[component] != 3) continue;
+    if (relevant_component != SIZE_MAX) {
+      throw std::invalid_argument(
+          "gap decoding does not support one observable spanning disconnected graph components");
+    }
+    relevant_component = component;
+  }
+  if (relevant_component == SIZE_MAX) {
+    throw std::invalid_argument(
+        "gap decoding could not infer two boundaries for logical observable " +
+        std::to_string(observable));
+  }
+
+  const std::size_t virtual_zero = num_detectors;
+  const std::size_t virtual_one = num_detectors + 1;
+
+  stim::DetectorErrorModel gap_dem;
+  std::size_t boundary_edges[2] = {0, 0};
+  for (const auto& instruction : flat.instructions) {
+    if (instruction.type != stim::DemInstructionType::DEM_ERROR) {
+      gap_dem.append_dem_instruction(instruction);
+      continue;
+    }
+
+    std::vector<stim::DemTarget> targets;
+    bool first_component = true;
+    instruction.for_separated_targets([&](std::span<const stim::DemTarget> component) {
+      if (!first_component) targets.push_back(stim::DemTarget::separator());
+      first_component = false;
+
+      std::size_t detector_count = 0;
+      std::size_t detector = 0;
+      for (const auto& target : component) {
+        if (target.is_relative_detector_id()) {
+          detector_count++;
+          detector = target.raw_id();
+        }
+        targets.push_back(target);
+      }
+      if (detector_count == 1 && components[detector] == relevant_component) {
+        const auto side = potentials[detector] ^ component_observable_parity(component, observable);
+        targets.push_back(stim::DemTarget::relative_detector_id(
+            side == 0 ? virtual_zero : virtual_one));
+        if (instruction.arg_data[0] > 0) boundary_edges[side]++;
+      }
+    });
+    gap_dem.append_error_instruction(instruction.arg_data[0], targets, instruction.tag);
+  }
+  if (boundary_edges[0] == 0 || boundary_edges[1] == 0) {
+    throw std::logic_error("gap boundary inference produced an empty boundary");
+  }
+
+  auto state = std::make_unique<GapState>();
+  state->graph = pm::detector_error_model_to_user_graph(
+      gap_dem, enable_correlations, pm::NUM_DISTINCT_WEIGHTS);
+  state->detector_mask.assign(num_detectors, 0);
+  state->detector_potential.assign(num_detectors, 0);
+  for (std::size_t detector = 0; detector < num_detectors; detector++) {
+    if (components[detector] != relevant_component) continue;
+    state->detector_mask[detector] = 1;
+    state->detector_potential[detector] = potentials[detector];
+  }
+  state->virtual_zero = virtual_zero;
+  state->virtual_one = virtual_one;
+  return state;
+}
+
+auto gap_branch_events(
+    const GapState& state,
+    const std::vector<std::uint64_t>& events,
+    std::uint8_t logical_class) -> std::vector<std::uint64_t> {
+  auto branch_events = events;
+  std::uint8_t event_count_parity = 0;
+  std::uint8_t event_potential_parity = 0;
+  for (auto detector : events) {
+    if (state.detector_mask[detector] == 0) continue;
+    event_count_parity ^= 1;
+    event_potential_parity ^= state.detector_potential[detector];
+  }
+
+  const auto boundary_side_parity = logical_class ^ event_potential_parity;
+  if (event_count_parity != 0) {
+    branch_events.push_back(
+        boundary_side_parity == 0 ? state.virtual_zero : state.virtual_one);
+  } else if (boundary_side_parity != 0) {
+    branch_events.push_back(state.virtual_zero);
+    branch_events.push_back(state.virtual_one);
+  }
+  return branch_events;
+}
+
+auto decode_gap_branch(
+    pm::UserGraph& graph,
+    const std::vector<std::uint64_t>& events,
+    bool enable_correlations)
+    -> std::pair<std::vector<std::uint8_t>, double> {
+  auto& mwpm = enable_correlations ? graph.get_mwpm_with_search_graph() : graph.get_mwpm();
+  std::vector<std::uint8_t> prediction(graph.get_num_observables(), 0);
+  pm::total_weight_int weight = 0;
+  pm::decode_detection_events(
+      mwpm, events, prediction.data(), weight, enable_correlations);
+  return {std::move(prediction), static_cast<double>(weight) / mwpm.flooder.graph.normalising_constant};
 }
 
 void validate_batch_shape(pm::UserGraph& graph, std::size_t num_rows, std::size_t num_cols, bool bit_packed_shots) {
@@ -171,6 +379,14 @@ auto with_locked_noise_rng(const Body& body) -> decltype(body()) {
 }  // namespace
 
 struct MatchingHandle::Impl {
+  auto decode_gap_native(rust::Slice<const std::uint8_t> syndrome) -> GapNativeResult;
+
+  void invalidate_gap_source() {
+    dem_text.clear();
+    gap_states.clear();
+    gap_states_initialized = false;
+  }
+
   void ensure_min_num_observables(const rust::Vec<std::uint64_t>& fault_ids) {
     std::size_t max_fault_id_plus_one = 0;
     for (auto fault_id : fault_ids) {
@@ -243,17 +459,61 @@ struct MatchingHandle::Impl {
   }
 
   mutable pm::UserGraph graph;
+  std::string dem_text;
+  bool correlations_enabled = false;
+  mutable bool gap_states_initialized = false;
+  mutable std::vector<std::unique_ptr<GapState>> gap_states;
 };
 
 MatchingHandle::MatchingHandle() : impl_(std::make_unique<Impl>()) {}
 
 MatchingHandle::~MatchingHandle() = default;
 
+auto MatchingHandle::Impl::decode_gap_native(
+    rust::Slice<const std::uint8_t> syndrome) -> GapNativeResult {
+  if (dem_text.empty()) {
+    throw std::invalid_argument(
+        "gap decoding requires an unmodified detector error model");
+  }
+  if (!gap_states_initialized) {
+    const auto flat = stim::DetectorErrorModel(dem_text).flattened();
+    gap_states.reserve(graph.get_num_observables());
+    for (std::size_t observable = 0; observable < graph.get_num_observables(); observable++) {
+      gap_states.push_back(
+          make_gap_state(flat, observable, correlations_enabled));
+    }
+    gap_states_initialized = true;
+  }
+  auto events = collect_detection_events(graph, syndrome);
+
+  GapNativeResult result;
+  result.prediction.reserve(gap_states.size());
+  result.gaps.reserve(gap_states.size());
+  for (std::size_t observable = 0; observable < gap_states.size(); observable++) {
+    auto& gap_state = *gap_states[observable];
+    double class_weights[2] = {0, 0};
+    for (std::uint8_t logical_class = 0; logical_class < 2; logical_class++) {
+      const auto branch_events = gap_branch_events(gap_state, events, logical_class);
+      auto [prediction, weight] = decode_gap_branch(
+          gap_state.graph, branch_events, correlations_enabled);
+      if (prediction[observable] != logical_class) {
+        throw std::logic_error("gap boundary inference returned the wrong logical class");
+      }
+      class_weights[logical_class] = weight;
+    }
+    result.prediction.push_back(class_weights[0] <= class_weights[1] ? 0 : 1);
+    result.gaps.push_back(std::abs(class_weights[1] - class_weights[0]));
+  }
+  return result;
+}
+
 std::unique_ptr<MatchingHandle> matching_from_detector_error_model_text(
     rust::Str dem_text,
     bool enable_correlations) {
   auto matching = std::make_unique<MatchingHandle>();
-  auto detector_error_model = stim::DetectorErrorModel(std::string(dem_text));
+  matching->impl_->dem_text = std::string(dem_text);
+  matching->impl_->correlations_enabled = enable_correlations;
+  auto detector_error_model = stim::DetectorErrorModel(matching->impl_->dem_text);
   matching->impl_->graph = pm::detector_error_model_to_user_graph(
       detector_error_model,
       enable_correlations,
@@ -268,6 +528,7 @@ void matching_add_edge_with_merge_strategy(
     const ::EdgeInput& edge,
     ::MergeStrategy merge_strategy) {
   auto& state = *matching.impl_;
+  state.invalidate_gap_source();
   state.ensure_min_num_observables(edge.fault_ids);
   state.graph.add_or_merge_edge(
       static_cast<std::size_t>(node1),
@@ -284,6 +545,7 @@ void matching_add_boundary_edge_with_merge_strategy(
     const ::EdgeInput& edge,
     ::MergeStrategy merge_strategy) {
   auto& state = *matching.impl_;
+  state.invalidate_gap_source();
   state.ensure_min_num_observables(edge.fault_ids);
   state.graph.add_or_merge_boundary_edge(
       static_cast<std::size_t>(node),
@@ -324,10 +586,12 @@ rust::Vec<std::uint64_t> matching_boundary_nodes(const MatchingHandle& matching)
 }
 
 void matching_set_boundary_nodes(MatchingHandle& matching, rust::Slice<const std::uint64_t> nodes) {
+  matching.impl_->invalidate_gap_source();
   matching.impl_->graph.set_boundary(MatchingHandle::Impl::to_boundary_set(nodes));
 }
 
 void matching_ensure_num_fault_ids(MatchingHandle& matching, std::uint64_t min_num_fault_ids) {
+  matching.impl_->invalidate_gap_source();
   matching.impl_->graph.set_min_num_observables(static_cast<std::size_t>(min_num_fault_ids));
 }
 
@@ -370,6 +634,51 @@ rust::Vec<std::uint8_t> matching_decode(
     const ::DecodeConfig& config) {
   auto detection_events = collect_detection_events(matching.impl_->graph, syndrome);
   return decode_detection_events(matching.impl_->graph, detection_events, config);
+}
+
+::GapDecodeResult matching_decode_gap(
+    const MatchingHandle& matching,
+    rust::Slice<const std::uint8_t> syndrome) {
+  auto decoded = matching.impl_->decode_gap_native(syndrome);
+  ::GapDecodeResult result;
+  result.prediction = to_rust_vec(decoded.prediction);
+  result.gaps = to_rust_vec(decoded.gaps);
+  return result;
+}
+
+::GapBatchDecodeResult matching_decode_gap_batch(
+    const MatchingHandle& matching,
+    rust::Slice<const std::uint8_t> shots,
+    std::uint64_t num_rows,
+    std::uint64_t num_cols) {
+  auto& graph = matching.impl_->graph;
+  const auto rows = static_cast<std::size_t>(num_rows);
+  const auto cols = static_cast<std::size_t>(num_cols);
+  if (cols != graph.get_num_detectors()) {
+    throw std::invalid_argument(
+        "gap batch columns must equal the number of detectors");
+  }
+  if (rows != 0 && cols > SIZE_MAX / rows) {
+    throw std::invalid_argument("gap batch dimensions overflow");
+  }
+  if (shots.size() != rows * cols) {
+    throw std::invalid_argument(
+        "gap batch buffer size must equal num_rows * num_cols");
+  }
+
+  ::GapBatchDecodeResult result;
+  result.rows = rows;
+  result.cols = graph.get_num_observables();
+  result.predictions.reserve(rows * result.cols);
+  result.gaps.reserve(rows * result.cols);
+  for (std::size_t row = 0; row < rows; row++) {
+    const auto syndrome = rust::Slice<const std::uint8_t>(
+        shots.data() + row * cols, cols);
+    auto decoded = matching.impl_->decode_gap_native(syndrome);
+    for (auto bit : decoded.prediction) result.predictions.push_back(bit);
+    for (auto gap : decoded.gaps) result.gaps.push_back(gap);
+  }
+  return result;
 }
 
 ::BatchDecodeResult matching_decode_batch(

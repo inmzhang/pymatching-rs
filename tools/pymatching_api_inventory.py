@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tomllib
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
@@ -205,7 +206,9 @@ def _resolve_stim_vendor_dir_from_cargo_metadata(
         for package in payload.get("packages", [])
         if package.get("name") == "stim-cxx" and package.get("manifest_path")
     ]
-    return _select_stim_vendor_dir(candidates)
+    # A mixed workspace can surface several stim-cxx packages at once; steer the
+    # selection toward the version the crates actually lock to.
+    return _select_stim_vendor_dir(candidates, _locked_stim_cxx_version(project_root))
 
 
 def _resolve_stim_vendor_dir_from_registry(
@@ -230,7 +233,9 @@ def _resolve_stim_vendor_dir_from_registry(
         if selected is not None:
             return selected
 
-    return _select_stim_vendor_dir(sorted(registry_src.glob("*/stim-cxx-*/vendor/stim")))
+    return _select_stim_vendor_dir(
+        sorted(registry_src.glob("*/stim-cxx-*/vendor/stim")), locked_version
+    )
 
 
 def _locked_stim_cxx_version(project_root: Path) -> str | None:
@@ -247,7 +252,9 @@ def _locked_stim_cxx_version(project_root: Path) -> str | None:
     return None
 
 
-def _select_stim_vendor_dir(candidates: list[Path]) -> Path | None:
+def _select_stim_vendor_dir(
+    candidates: list[Path], preferred_version: str | None = None
+) -> Path | None:
     valid_candidates: list[Path] = []
     for candidate in candidates:
         try:
@@ -270,10 +277,71 @@ def _select_stim_vendor_dir(candidates: list[Path]) -> Path | None:
     if len(unique_candidates) == 1:
         return unique_candidates[0]
 
-    raise RuntimeError(
-        "Found multiple candidate stim-cxx vendor directories: "
-        + ", ".join(str(candidate) for candidate in unique_candidates)
+    # More than one distinct stim-cxx vendor tree is cached: several registry
+    # versions, or a workspace whose crates pin different stim-cxx releases.
+    # Failing here forced callers to hand-set PYMATCHING_RS_STIM_VENDOR_DIR, so
+    # instead we disambiguate deterministically. Preferring the locked version
+    # keeps the resolved headers in step with what actually compiles; when
+    # nothing is locked we fall back to the newest cached version. Either way we
+    # announce the choice on stderr so the resolution stays auditable (stdout is
+    # reserved for the resolved path in the `--stim-vendor-dir` mode).
+    return _disambiguate_stim_vendor_dirs(unique_candidates, preferred_version)
+
+
+def _disambiguate_stim_vendor_dirs(
+    candidates: list[Path], preferred_version: str | None
+) -> Path:
+    if preferred_version is not None:
+        for candidate in candidates:
+            if _stim_cxx_version_from_vendor_dir(candidate) == preferred_version:
+                print(
+                    "Multiple stim-cxx vendor directories are cached; selecting "
+                    f"the locked version {preferred_version}: {candidate}",
+                    file=sys.stderr,
+                )
+                return candidate
+
+    newest = max(candidates, key=_stim_cxx_version_sort_key)
+    newest_version = _stim_cxx_version_from_vendor_dir(newest) or "unknown"
+    reason = (
+        f"none match the locked version {preferred_version}"
+        if preferred_version is not None
+        else "no stim-cxx version is locked"
     )
+    print(
+        "Multiple stim-cxx vendor directories are cached and "
+        f"{reason}; selecting the newest ({newest_version}): {newest}",
+        file=sys.stderr,
+    )
+    return newest
+
+
+def _stim_cxx_version_from_vendor_dir(candidate: Path) -> str | None:
+    # A registry vendor path looks like `.../stim-cxx-{version}/vendor/stim`, so
+    # the crate version lives in the grandparent directory name.
+    prefix = "stim-cxx-"
+    package_dir = candidate.parents[1].name
+    if package_dir.startswith(prefix):
+        return package_dir[len(prefix) :]
+    return None
+
+
+def _stim_cxx_version_sort_key(candidate: Path) -> tuple[int, ...]:
+    # Order versions numerically (0.4.5 > 0.4.4 > 0.1.0) by splitting the dotted
+    # release into integer components. Unparseable paths sort lowest so a real
+    # version always wins the `max` comparison.
+    version = _stim_cxx_version_from_vendor_dir(candidate)
+    if version is None:
+        return ()
+    components: list[int] = []
+    for chunk in version.split("."):
+        digits = ""
+        for char in chunk:
+            if not char.isdigit():
+                break
+            digits += char
+        components.append(int(digits) if digits else 0)
+    return tuple(components)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -14,4 +14,4 @@ ndarray = "0.17.2"
 pymatching-cxx = { path = "../pymatching-cxx" }
 rustworkx-core = { version = "0.17", optional = true }
 sprs = { version = "0.11", optional = true }
-stim = "0.1.0"
+stim = "0.4.5"

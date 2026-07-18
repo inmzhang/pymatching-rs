@@ -33,6 +33,8 @@ Decoding:
 
 - `Matching::decode`
 - `Matching::decode_with_options`
+- `Matching::decode_gap`
+- `Matching::decode_gap_batch`
 - `Matching::decode_batch`
 - `Matching::decode_batch_with_options`
 - `Matching::decode_batch_with_weights`
@@ -92,13 +94,16 @@ Public support types:
 - `EdgeData::{fault_ids, weight, error_probability}`
 - `EdgeRecord`
 - `EdgeRecord::new`
-- `EdgeRecord::from_raw`
 - `EdgeRecord::{node1, node2, data}`
 - `DecodeOptions`
 - `DecodeResult`
 - `DecodeResult::{prediction, weight}`
 - `BatchDecodeResult`
 - `BatchDecodeResult::{predictions, weights}`
+- `GapPrediction`
+- `GapPrediction::{prediction, gaps}`
+- `GapBatchPrediction`
+- `GapBatchPrediction::{predictions, gaps}`
 - `CheckMatrixOptions`
 - `NoiseSample`
 - `NoiseSample::{errors, syndrome}`
@@ -113,14 +118,27 @@ Public support types:
 - `MatchingError::Upstream(String)`
 - `Result<T>`
 
+## Batch decoder modes
+
+| Mode | Construction | Batch method |
+| --- | --- | --- |
+| Raw matching | Any graph | `decode_batch` |
+| Native correlated matching | Stim model loaded with correlations; enable correlations in `DecodeOptions` | `decode_batch_with_options` |
+| Raw GAP | Stim model loaded without correlations | `decode_gap_batch` |
+| Correlated GAP | Stim model loaded with correlations | `decode_gap_batch` |
+
+GAP returns a hard prediction and an absolute class-weight gap for every
+`(shot, observable)` pair. It infers logical cuts from graph fault IDs and does
+not require a Pauli-basis option.
+
 ## Build requirements
 
 The C++ bridge currently expects `PYMATCHING_RS_STIM_VENDOR_DIR` to point at the
 `vendor/stim` directory from the `stim-cxx` crate. In this development
-environment the working value is:
+environment it can be resolved with:
 
 ```bash
-PYMATCHING_RS_STIM_VENDOR_DIR=/home/inm/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/stim-cxx-0.1.0/vendor/stim
+export PYMATCHING_RS_STIM_VENDOR_DIR="$(python -m tools.pymatching_api_inventory --stim-vendor-dir)"
 ```
 
 CI resolves the same directory dynamically after `cargo fetch`.

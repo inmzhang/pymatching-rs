@@ -4,6 +4,32 @@ use crate::types::{CheckMatrixOptions, EdgeData, MergeStrategy, StoredBinaryMatr
 use crate::{Matching, MatchingError, Result};
 
 impl Matching {
+    /// Constructs a matching graph from a binary check matrix.
+    ///
+    /// Each column must contain at most two ones. Two ones at rows `i` and `j`
+    /// create an edge `(i, j)`; one creates a boundary edge; an empty column
+    /// creates no edge. Unless a faults matrix is supplied, column `j` carries
+    /// fault id `j`.
+    ///
+    /// ```
+    /// use ndarray::array;
+    /// use pymatching::{CheckMatrixOptions, Matching};
+    ///
+    /// let check_matrix = array![[1_u8, 1, 0], [0, 1, 1]];
+    /// let matching = Matching::from_check_matrix(
+    ///     check_matrix.view(),
+    ///     CheckMatrixOptions::new().with_virtual_boundary_node(true),
+    /// )?;
+    /// assert_eq!(matching.num_detectors(), 2);
+    /// assert_eq!(matching.num_edges(), 3);
+    /// # Ok::<(), pymatching::MatchingError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if either matrix is nonbinary, a column has more than
+    /// two ones, option-vector dimensions do not match, a probability is
+    /// invalid, or `repetitions` is zero.
     pub fn from_check_matrix(
         check_matrix: ArrayView2<'_, u8>,
         options: CheckMatrixOptions,
@@ -13,6 +39,11 @@ impl Matching {
         Ok(matching)
     }
 
+    /// Replaces this decoder with a graph built from a binary check matrix.
+    ///
+    /// Construction is transactional: if validation or graph construction
+    /// fails, the existing matching is unchanged. See
+    /// [`Matching::from_check_matrix`] for matrix semantics and errors.
     pub fn load_check_matrix(
         &mut self,
         check_matrix: ArrayView2<'_, u8>,

@@ -140,6 +140,92 @@ version = "0.1.0"
 
         self.assertEqual(exact_vendor_dir.resolve(), resolved)
 
+    def test_resolve_stim_vendor_dir_prefers_locked_version_when_several_cached(
+        self,
+    ) -> None:
+        # Several stim-cxx vendor trees are cached at once (the situation a mixed
+        # workspace produces). Resolution must pick the version the crate locks
+        # to instead of failing with "multiple candidate" directories.
+        with tempfile.TemporaryDirectory() as tmp:
+            project_root = Path(tmp)
+            (project_root / "Cargo.lock").write_text(
+                """
+version = 3
+
+[[package]]
+name = "stim-cxx"
+version = "0.4.5"
+""".strip()
+                + "\n",
+                encoding="utf-8",
+            )
+
+            packages_root = project_root / "registry"
+            vendor_dirs = {}
+            for version in ("0.1.0", "0.4.4", "0.4.5"):
+                vendor_dir = (
+                    packages_root / f"stim-cxx-{version}" / "vendor" / "stim"
+                )
+                (vendor_dir / "src").mkdir(parents=True)
+                (vendor_dir / "src" / "stim.h").write_text("// stim", encoding="utf-8")
+                vendor_dirs[version] = vendor_dir
+
+            metadata = {
+                "packages": [
+                    {
+                        "name": "stim-cxx",
+                        "manifest_path": str(
+                            packages_root / f"stim-cxx-{version}" / "Cargo.toml"
+                        ),
+                    }
+                    for version in ("0.1.0", "0.4.4", "0.4.5")
+                ]
+            }
+
+            with mock.patch(
+                "tools.pymatching_api_inventory.subprocess.run",
+                return_value=mock.Mock(stdout=json.dumps(metadata)),
+            ):
+                resolved = resolve_stim_vendor_dir(project_root=project_root, env={})
+
+        self.assertEqual(vendor_dirs["0.4.5"].resolve(), resolved)
+
+    def test_resolve_stim_vendor_dir_falls_back_to_newest_without_lock(self) -> None:
+        # With no lockfile to consult, resolution should still succeed by
+        # choosing the newest cached vendor tree rather than raising.
+        with tempfile.TemporaryDirectory() as tmp:
+            project_root = Path(tmp)  # no Cargo.lock written on purpose
+
+            packages_root = project_root / "registry"
+            vendor_dirs = {}
+            for version in ("0.4.4", "0.4.5"):
+                vendor_dir = (
+                    packages_root / f"stim-cxx-{version}" / "vendor" / "stim"
+                )
+                (vendor_dir / "src").mkdir(parents=True)
+                (vendor_dir / "src" / "stim.h").write_text("// stim", encoding="utf-8")
+                vendor_dirs[version] = vendor_dir
+
+            metadata = {
+                "packages": [
+                    {
+                        "name": "stim-cxx",
+                        "manifest_path": str(
+                            packages_root / f"stim-cxx-{version}" / "Cargo.toml"
+                        ),
+                    }
+                    for version in ("0.4.4", "0.4.5")
+                ]
+            }
+
+            with mock.patch(
+                "tools.pymatching_api_inventory.subprocess.run",
+                return_value=mock.Mock(stdout=json.dumps(metadata)),
+            ):
+                resolved = resolve_stim_vendor_dir(project_root=project_root, env={})
+
+        self.assertEqual(vendor_dirs["0.4.5"].resolve(), resolved)
+
 
 if __name__ == "__main__":
     unittest.main()

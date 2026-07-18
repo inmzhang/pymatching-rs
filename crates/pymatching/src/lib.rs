@@ -35,6 +35,22 @@
 //! assert_eq!(matching.num_edges(), 2);
 //! # Ok::<(), pymatching::MatchingError>(())
 //! ```
+//!
+//! # Decoder modes
+//!
+//! | Mode | Construction | Single syndrome | Batch |
+//! | --- | --- | --- | --- |
+//! | Raw matching | Any graph | [`Matching::decode`] | [`Matching::decode_batch`] |
+//! | Correlated matching | Stim model with correlations enabled | [`Matching::decode_with_options`] | [`Matching::decode_batch_with_options`] |
+//! | Raw GAP | Stim model, correlations disabled | [`Matching::decode_gap`] | [`Matching::decode_gap_batch`] |
+//! | Correlated GAP | Stim model, correlations enabled | [`Matching::decode_gap`] | [`Matching::decode_gap_batch`] |
+//!
+//! Native correlated hard decoding is selected with
+//! [`DecodeOptions::with_enable_correlations`]. GAP follows the construction
+//! setting automatically and remains basis agnostic: logical cuts are inferred
+//! from graph fault ids.
+
+#![warn(missing_docs, rustdoc::broken_intra_doc_links)]
 
 pub mod bit_packing;
 
@@ -50,9 +66,10 @@ pub use error::{MatchingError, Result};
 pub use matching::Matching;
 pub use types::{
     BatchDecodeResult, CheckMatrixOptions, DecodeOptions, DecodeResult, EdgeData, EdgeRecord,
-    MatchedDetectors, MergeStrategy, NoiseSample,
+    GapBatchPrediction, GapPrediction, MatchedDetectors, MergeStrategy, NoiseSample,
 };
 
+/// Returns the pinned upstream PyMatching Git commit used by the C++ bridge.
 #[must_use]
 pub fn upstream_commit() -> &'static str {
     pymatching_cxx::pinned_pymatching_commit()

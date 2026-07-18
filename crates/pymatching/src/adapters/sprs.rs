@@ -5,55 +5,32 @@ use crate::{CheckMatrixOptions, Matching, MatchingError, Result};
 fn column_supports(matrix: &CsMat<u8>) -> Result<Vec<Vec<usize>>> {
     let (_, cols) = matrix.shape();
     let mut supports = vec![Vec::with_capacity(2); cols];
+    let is_csc = matrix.storage() == CompressedStorage::CSC;
 
-    match matrix.storage() {
-        CompressedStorage::CSC => {
-            for (col, vector) in matrix.outer_iterator().enumerate() {
-                for (row, &value) in vector.iter() {
-                    match value {
-                        0 => {}
-                        1 => {
-                            let column = &mut supports[col];
-                            if !column.contains(&row) {
-                                column.push(row);
-                                if column.len() > 2 {
-                                    return Err(MatchingError::Upstream(format!(
-                                        "check_matrix column {col} contains more than two ones"
-                                    )));
-                                }
-                            }
-                        }
-                        _ => {
-                            return Err(MatchingError::Upstream(
-                                "check_matrix must contain only binary values".to_string(),
-                            ));
+    for (outer, vector) in matrix.outer_iterator().enumerate() {
+        for (inner, &value) in vector.iter() {
+            let (row, col) = if is_csc {
+                (inner, outer)
+            } else {
+                (outer, inner)
+            };
+            match value {
+                0 => {}
+                1 => {
+                    let column = &mut supports[col];
+                    if !column.contains(&row) {
+                        column.push(row);
+                        if column.len() > 2 {
+                            return Err(MatchingError::Upstream(format!(
+                                "check_matrix column {col} contains more than two ones"
+                            )));
                         }
                     }
                 }
-            }
-        }
-        CompressedStorage::CSR => {
-            for (row, vector) in matrix.outer_iterator().enumerate() {
-                for (col, &value) in vector.iter() {
-                    match value {
-                        0 => {}
-                        1 => {
-                            let column = &mut supports[col];
-                            if !column.contains(&row) {
-                                column.push(row);
-                                if column.len() > 2 {
-                                    return Err(MatchingError::Upstream(format!(
-                                        "check_matrix column {col} contains more than two ones"
-                                    )));
-                                }
-                            }
-                        }
-                        _ => {
-                            return Err(MatchingError::Upstream(
-                                "check_matrix must contain only binary values".to_string(),
-                            ));
-                        }
-                    }
+                _ => {
+                    return Err(MatchingError::Upstream(
+                        "check_matrix must contain only binary values".to_string(),
+                    ));
                 }
             }
         }

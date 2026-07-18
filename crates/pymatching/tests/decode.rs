@@ -1,5 +1,6 @@
 use ndarray::array;
 use pymatching::{CheckMatrixOptions, DecodeOptions, Matching, MatchingError};
+use std::str::FromStr;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -51,6 +52,54 @@ fn decode_batch_returns_predictions_for_all_shots() {
     let predictions = matching.decode_batch(shots.view()).unwrap();
     assert_eq!(predictions.dim().0, 2);
     assert_eq!(predictions.dim().1, matching.num_fault_ids());
+}
+
+#[test]
+fn decode_batch_preserves_rows_from_nonstandard_layouts() {
+    let check_matrix = array![
+        [1_u8, 1, 0, 0, 0],
+        [0, 1, 1, 0, 0],
+        [0, 0, 1, 1, 0],
+        [0, 0, 0, 1, 1]
+    ];
+    let matching =
+        Matching::from_check_matrix(check_matrix.view(), CheckMatrixOptions::new()).unwrap();
+    let storage = array![[0_u8, 1], [1, 0], [0, 1], [1, 0]];
+    let transposed_shots = storage.t();
+    assert!(!transposed_shots.is_standard_layout());
+
+    let actual = matching.decode_batch(transposed_shots).unwrap();
+    let expected = matching
+        .decode_batch(array![[0_u8, 1, 0, 1], [1, 0, 1, 0]].view())
+        .unwrap();
+
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn correlated_decode_batch_matches_correlated_single_shots() {
+    let dem = stim::DetectorErrorModel::from_str(
+        "error(0.05) D0 L0 ^ D2 L1\n\
+         error(0.1) D0 D1\n\
+         error(0.2) D1\n\
+         error(0.1) D2 D3\n\
+         error(0.2) D3\n",
+    )
+    .unwrap();
+    let matching = Matching::from_detector_error_model_with_options(&dem, true).unwrap();
+    let shots = array![[0_u8, 0, 0, 0], [1, 0, 1, 0], [0, 1, 0, 1]];
+    let options = DecodeOptions::new().with_enable_correlations(true);
+
+    let batch = matching
+        .decode_batch_with_options(shots.view(), options)
+        .unwrap();
+    for (row_index, syndrome) in shots.outer_iter().enumerate() {
+        let single = matching
+            .decode_with_options(syndrome, options)
+            .unwrap()
+            .prediction;
+        assert_eq!(batch.predictions.row(row_index), single.view());
+    }
 }
 
 #[test]

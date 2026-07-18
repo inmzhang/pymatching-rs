@@ -57,6 +57,24 @@ struct DecodeResult final {
 };
 #endif
 
+#ifndef CXXBRIDGE1_STRUCT_GapDecodeResult
+#define CXXBRIDGE1_STRUCT_GapDecodeResult
+struct GapDecodeResult final {
+  rust::Vec<std::uint8_t> prediction;
+  rust::Vec<double> gaps;
+};
+#endif
+
+#ifndef CXXBRIDGE1_STRUCT_GapBatchDecodeResult
+#define CXXBRIDGE1_STRUCT_GapBatchDecodeResult
+struct GapBatchDecodeResult final {
+  rust::Vec<std::uint8_t> predictions;
+  rust::Vec<double> gaps;
+  std::uint64_t rows = 0;
+  std::uint64_t cols = 0;
+};
+#endif
+
 #ifndef CXXBRIDGE1_STRUCT_BatchDecodeResult
 #define CXXBRIDGE1_STRUCT_BatchDecodeResult
 struct BatchDecodeResult final {
@@ -138,6 +156,14 @@ class MatchingHandle final {
       const MatchingHandle& matching,
       rust::Slice<const std::uint8_t> syndrome,
       const ::DecodeConfig& config);
+  friend ::GapDecodeResult matching_decode_gap(
+      const MatchingHandle& matching,
+      rust::Slice<const std::uint8_t> syndrome);
+  friend ::GapBatchDecodeResult matching_decode_gap_batch(
+      const MatchingHandle& matching,
+      rust::Slice<const std::uint8_t> shots,
+      std::uint64_t num_rows,
+      std::uint64_t num_cols);
   friend ::BatchDecodeResult matching_decode_batch(
       const MatchingHandle& matching,
       rust::Slice<const std::uint8_t> shots,
@@ -192,6 +218,14 @@ rust::Vec<std::uint8_t> matching_decode(MatchingHandle const& matching, rust::Sl
     const MatchingHandle& matching,
     rust::Slice<const std::uint8_t> syndrome,
     const ::DecodeConfig& config);
+::GapDecodeResult matching_decode_gap(
+    const MatchingHandle& matching,
+    rust::Slice<const std::uint8_t> syndrome);
+::GapBatchDecodeResult matching_decode_gap_batch(
+    const MatchingHandle& matching,
+    rust::Slice<const std::uint8_t> shots,
+    std::uint64_t num_rows,
+    std::uint64_t num_cols);
 ::BatchDecodeResult matching_decode_batch(
     const MatchingHandle& matching,
     rust::Slice<const std::uint8_t> shots,

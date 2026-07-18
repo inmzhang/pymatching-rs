@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use pymatching_cxx::{
     BatchDecodeResult as RawBatchDecodeResult, DecodeConfig as RawDecodeConfig,
     DecodeResult as RawDecodeResult, EdgeInput, EdgeRecord as RawEdgeRecord,
+    GapBatchDecodeResult as RawGapBatchDecodeResult, GapDecodeResult as RawGapDecodeResult,
     Int64Matrix as RawInt64Matrix, MergeStrategy as RawMergeStrategy,
     NoiseResult as RawNoiseResult, RawMatchingHandle,
 };
@@ -10,6 +11,13 @@ use pymatching_cxx::{
 use crate::types::{DecodeOptions, EdgeData, EdgeRecord, MergeStrategy};
 use crate::{MatchingError, Result};
 
+/// A minimum-weight perfect matching decoder and its decoding graph.
+///
+/// Graph nodes represent detectors. Edges represent graphlike error
+/// mechanisms and carry weights plus the output fault ids they toggle. Build a
+/// graph directly with [`Matching::add_edge`], from a binary check matrix with
+/// [`Matching::from_check_matrix`], or from Stim with
+/// [`Matching::from_detector_error_model_with_options`].
 #[derive(Default)]
 pub struct Matching {
     inner: RawMatchingHandle,
@@ -33,52 +41,90 @@ impl Matching {
         matching
     }
 
+    /// Adds an edge between detector nodes `node1` and `node2`.
+    ///
+    /// The default merge strategy is [`MergeStrategy::Disallow`], so adding a
+    /// second edge between the same nodes returns an error. Node indices beyond
+    /// the current graph size extend the graph.
     pub fn add_edge(&mut self, node1: usize, node2: usize, edge: EdgeData) -> Result<()> {
         self.add_edge_with_strategy(node1, node2, edge, MergeStrategy::Disallow)
     }
 
+    /// Adds an edge between `node` and the virtual boundary.
+    ///
+    /// Virtual-boundary edges do not add a graph node. The default merge
+    /// strategy is [`MergeStrategy::Disallow`].
     pub fn add_boundary_edge(&mut self, node: usize, edge: EdgeData) -> Result<()> {
         self.add_boundary_edge_with_strategy(node, edge, MergeStrategy::Disallow)
     }
 
+    /// Returns whether an edge connects `node1` and `node2`.
     #[must_use]
     pub fn has_edge(&self, node1: usize, node2: usize) -> bool {
         self.inner.has_edge(node1, node2)
     }
 
+    /// Returns whether `node` has an edge to the virtual boundary.
     #[must_use]
     pub fn has_boundary_edge(&self, node: usize) -> bool {
         self.inner.has_boundary_edge(node)
     }
 
+    /// Returns the number of graph nodes, including explicit boundary nodes.
     #[must_use]
     pub fn num_nodes(&self) -> usize {
         self.inner.num_nodes()
     }
 
+    /// Returns the number of ordinary and virtual-boundary edges.
     #[must_use]
     pub fn num_edges(&self) -> usize {
         self.inner.num_edges()
     }
 
+    /// Returns the length of an unpacked decode prediction.
+    ///
+    /// This is one greater than the largest edge fault id, or a larger minimum
+    /// set by [`Matching::ensure_num_fault_ids`].
     #[must_use]
     pub fn num_fault_ids(&self) -> usize {
         self.inner.num_fault_ids()
     }
 
+    /// Returns the number of detector nodes, excluding explicit boundaries.
     #[must_use]
     pub fn num_detectors(&self) -> usize {
         self.inner.num_detectors()
     }
 
+    /// Iterates over a snapshot of the explicit boundary-node indices.
+    ///
+    /// Virtual boundaries created by [`Matching::add_boundary_edge`] are not
+    /// included.
     pub fn boundary(&self) -> impl Iterator<Item = usize> {
         self.inner.boundary_nodes().into_iter()
     }
 
+    /// Alias for [`Matching::boundary`].
     pub fn boundary_nodes(&self) -> impl Iterator<Item = usize> {
         self.boundary()
     }
 
+    /// Replaces the set of explicit boundary nodes.
+    ///
+    /// Boundary nodes may absorb an unmatched detection event and are excluded
+    /// from [`Matching::num_detectors`].
+    ///
+    /// ```
+    /// use pymatching::{EdgeData, Matching};
+    ///
+    /// let mut matching = Matching::default();
+    /// matching.add_edge(0, 1, EdgeData::new(vec![]))?;
+    /// matching.add_edge(1, 2, EdgeData::new(vec![]))?;
+    /// matching.set_boundary_nodes([0, 2]);
+    /// assert_eq!(matching.boundary().collect::<Vec<_>>(), vec![0, 2]);
+    /// # Ok::<(), pymatching::MatchingError>(())
+    /// ```
     pub fn set_boundary_nodes<I>(&mut self, nodes: I)
     where
         I: IntoIterator<Item = usize>,
@@ -87,14 +133,18 @@ impl Matching {
         self.inner.set_boundary_nodes(&nodes);
     }
 
+    /// Ensures predictions contain at least `min_num_fault_ids` bits.
+    ///
+    /// Existing edge fault ids can require a larger output and are never
+    /// removed by this method.
     pub fn ensure_num_fault_ids(&mut self, min_num_fault_ids: usize) {
         self.inner.ensure_num_fault_ids(min_num_fault_ids);
     }
 
+    /// Returns the attributes for the edge between two detector nodes.
+    ///
+    /// Endpoint order does not matter.
     pub fn edge_data(&self, node1: usize, node2: usize) -> Result<&EdgeData> {
-        self.inner
-            .edge_data(node1, node2)
-            .map_err(|_| MatchingError::MissingEdge { node1, node2 })?;
         self.edge_cache
             .edge_lookup
             .get(&edge_key(node1, node2))
@@ -102,10 +152,8 @@ impl Matching {
             .ok_or(MatchingError::MissingEdge { node1, node2 })
     }
 
+    /// Returns the attributes for `node`'s edge to the virtual boundary.
     pub fn boundary_edge_data(&self, node: usize) -> Result<&EdgeData> {
-        self.inner
-            .boundary_edge_data(node)
-            .map_err(|_| MatchingError::MissingBoundaryEdge { node })?;
         self.edge_cache
             .boundary_lookup
             .get(&node)
@@ -113,6 +161,9 @@ impl Matching {
             .ok_or(MatchingError::MissingBoundaryEdge { node })
     }
 
+    /// Returns a snapshot of every edge in the graph.
+    ///
+    /// Virtual-boundary edges have [`EdgeRecord::node2`] set to `None`.
     #[must_use]
     pub fn edges(&self) -> Vec<EdgeRecord> {
         self.edge_cache.edges.clone()
@@ -177,6 +228,21 @@ impl Matching {
             .map_err(map_upstream_error)
     }
 
+    pub(crate) fn decode_gap_raw(&self, syndrome: &[u8]) -> Result<RawGapDecodeResult> {
+        self.inner.decode_gap(syndrome).map_err(map_upstream_error)
+    }
+
+    pub(crate) fn decode_gap_batch_raw(
+        &self,
+        shots: &[u8],
+        num_rows: usize,
+        num_cols: usize,
+    ) -> Result<RawGapBatchDecodeResult> {
+        self.inner
+            .decode_gap_batch(shots, num_rows, num_cols)
+            .map_err(map_upstream_error)
+    }
+
     pub(crate) fn decode_to_matched_dets_array_raw(
         &self,
         syndrome: &[u8],
@@ -199,12 +265,7 @@ impl Matching {
     ) -> Result<()> {
         validate_probability(&edge)?;
         self.inner
-            .add_edge_with_merge_strategy(
-                node1,
-                node2,
-                &edge.clone().into_raw(),
-                merge_strategy.into_raw(),
-            )
+            .add_edge_with_merge_strategy(node1, node2, &edge.to_raw(), merge_strategy.into_raw())
             .map_err(map_upstream_error)
     }
 
@@ -216,11 +277,7 @@ impl Matching {
     ) -> Result<()> {
         validate_probability(&edge)?;
         self.inner
-            .add_boundary_edge_with_merge_strategy(
-                node,
-                &edge.clone().into_raw(),
-                merge_strategy.into_raw(),
-            )
+            .add_boundary_edge_with_merge_strategy(node, &edge.to_raw(), merge_strategy.into_raw())
             .map_err(map_upstream_error)
     }
 }
@@ -276,9 +333,9 @@ fn edge_key(node1: usize, node2: usize) -> (usize, usize) {
 }
 
 impl EdgeData {
-    fn into_raw(self) -> EdgeInput {
+    fn to_raw(&self) -> EdgeInput {
         EdgeInput {
-            fault_ids: self.fault_ids.into_iter().map(|id| id as u64).collect(),
+            fault_ids: self.fault_ids.iter().map(|&id| id as u64).collect(),
             weight: self.weight,
             error_probability: self.error_probability.unwrap_or(-1.0),
         }
