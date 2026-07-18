@@ -8,6 +8,7 @@ use pymatching_cxx::{DecodeConfig as RawDecodeConfig, RawMatchingHandle};
 
 const DISTANCES: &[usize] = &[3, 5, 7, 9, 11];
 const BASE_SEED: u64 = 20_260_718;
+const PHYSICAL_ERROR_RATE: f64 = 1e-3;
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -51,7 +52,7 @@ struct ResultRow {
     accuracy: f64,
     errors: usize,
     accuracy_shots: usize,
-    ns_per_shot: f64,
+    ns_per_round: f64,
 }
 
 fn env_usize(name: &str, default: usize) -> usize {
@@ -195,7 +196,7 @@ fn error_count(predictions: &[u8], observables: &[u8]) -> usize {
 }
 
 fn main() {
-    let accuracy_shots = env_usize("PMRS_ACCURACY_SHOTS", 20_000);
+    let accuracy_shots = env_usize("PMRS_ACCURACY_SHOTS", 50_000);
     let timing_shots = env_usize("PMRS_TIMING_SHOTS", 512).min(accuracy_shots);
     let repeats = env_usize("PMRS_TIMING_REPEATS", 5);
     let timing_target_ns = env_usize("PMRS_TIMING_TARGET_MS", 100) as u128 * 1_000_000;
@@ -209,9 +210,16 @@ fn main() {
     ] {
         for &distance in DISTANCES {
             eprintln!("sampling basis={basis} d={distance}");
-            let circuit =
-                stim::Circuit::generated_with_noise(task, distance, distance, 0.01, 0.0, 0.0, 0.0)
-                    .unwrap();
+            let circuit = stim::Circuit::generated_with_noise(
+                task,
+                distance,
+                distance,
+                PHYSICAL_ERROR_RATE,
+                PHYSICAL_ERROR_RATE,
+                PHYSICAL_ERROR_RATE,
+                PHYSICAL_ERROR_RATE,
+            )
+            .unwrap();
             let dem = circuit
                 .detector_error_model_with_options(true, true, false, 0.0, false, false)
                 .unwrap();
@@ -266,7 +274,7 @@ fn main() {
                     accuracy,
                     errors,
                     accuracy_shots,
-                    ns_per_shot: cpp_ns,
+                    ns_per_round: cpp_ns / distance as f64,
                 });
                 rows.push(ResultRow {
                     api: "Rust",
@@ -276,13 +284,13 @@ fn main() {
                     accuracy,
                     errors,
                     accuracy_shots,
-                    ns_per_shot: rust_ns,
+                    ns_per_round: rust_ns / distance as f64,
                 });
             }
         }
     }
 
-    println!("| API | Basis | d | Decoder | Accuracy | Errors | ns/shot |");
+    println!("| API | Basis | d | Decoder | Accuracy | Errors | ns/round |");
     println!("|---|---:|---:|---|---:|---:|---:|");
     for row in rows {
         println!(
@@ -294,7 +302,7 @@ fn main() {
             row.accuracy * 100.0,
             row.errors,
             row.accuracy_shots,
-            row.ns_per_shot,
+            row.ns_per_round,
         );
     }
 }
