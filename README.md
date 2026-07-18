@@ -85,13 +85,38 @@ GAP, and correlated GAP.
 
 ## Contributing
 
-Issues and pull requests are welcome. Run the main checks locally with:
+Issues and pull requests are welcome.
+
+### Pre-commit
+
+This repository ships a committed pre-commit configuration. Install the hooks
+locally with:
+
+```bash
+just pre-commit-install
+```
+
+Run the full hook suite manually with:
+
+```bash
+just pre-commit-run
+```
+
+Common local checks are exposed through the `justfile`:
+
+```bash
+just verify
+just package-check
+```
+
+The hooks check Conventional Commit messages, spelling, GitHub workflows, and:
 
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 cargo test --doc -p pymatching
+env RUSTDOCFLAGS=-Dwarnings cargo doc -p pymatching --no-deps
 ```
 
 ### Release workflow
@@ -120,3 +145,9 @@ git -C crates/pymatching-cxx/vendor/pymatching checkout <commit-or-tag>
 # Update PINNED_PYMATCHING_COMMIT in crates/pymatching-cxx/build.rs to match.
 cargo test --workspace --all-features
 ```
+
+## License
+
+Licensed under Apache-2.0. The vendored upstream PyMatching sources under
+`crates/pymatching-cxx/vendor/pymatching` are also distributed under
+Apache-2.0.
