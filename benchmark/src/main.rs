@@ -239,29 +239,39 @@ fn main() {
             let timing_len = timing_shots * num_detectors;
             let timing_data = &detector_data[..timing_len];
             let dem_text = dem.to_string();
+            let cpp_decoders = [
+                RawMatchingHandle::from_detector_error_model_text(&dem_text, false).unwrap(),
+                RawMatchingHandle::from_detector_error_model_text(&dem_text, true).unwrap(),
+            ];
+            let rust_decoders = [
+                Matching::from_detector_error_model_with_options(&dem, false).unwrap(),
+                Matching::from_detector_error_model_with_options(&dem, true).unwrap(),
+            ];
+            let mut hard_predictions: [Option<Vec<u8>>; 2] = [None, None];
 
             for mode in Mode::ALL {
                 eprintln!("  {}", mode.name());
-                let cpp = RawMatchingHandle::from_detector_error_model_text(
-                    &dem_text,
-                    mode.correlations(),
-                )
-                .unwrap();
-                let rust =
-                    Matching::from_detector_error_model_with_options(&dem, mode.correlations())
-                        .unwrap();
+                let decoder = mode.correlations() as usize;
+                let cpp = &cpp_decoders[decoder];
+                let rust = &rust_decoders[decoder];
 
                 let cpp_predictions =
-                    decode_cpp(&cpp, mode, &detector_data, accuracy_shots, num_detectors);
+                    decode_cpp(cpp, mode, &detector_data, accuracy_shots, num_detectors);
                 let rust_predictions =
-                    decode_rust(&rust, mode, &detector_data, accuracy_shots, num_detectors);
+                    decode_rust(rust, mode, &detector_data, accuracy_shots, num_detectors);
                 assert_eq!(cpp_predictions, rust_predictions);
                 let errors = error_count(&cpp_predictions, &observable_data);
                 let accuracy = 1.0 - errors as f64 / accuracy_shots as f64;
+                let hard = &mut hard_predictions[decoder];
+                if mode.gap() {
+                    assert_eq!(cpp_predictions.as_slice(), hard.as_deref().unwrap());
+                } else {
+                    *hard = Some(cpp_predictions);
+                }
 
                 let (cpp_ns, rust_ns) = median_ns_per_shot(
-                    || decode_cpp(&cpp, mode, timing_data, timing_shots, num_detectors),
-                    || decode_rust(&rust, mode, timing_data, timing_shots, num_detectors),
+                    || decode_cpp(cpp, mode, timing_data, timing_shots, num_detectors),
+                    || decode_rust(rust, mode, timing_data, timing_shots, num_detectors),
                     timing_shots,
                     repeats,
                     timing_target_ns,

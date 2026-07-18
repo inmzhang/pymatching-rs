@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use ndarray::{array, Array1};
-use pymatching::Matching;
+use pymatching::{DecodeOptions, Matching};
 
 fn assert_gap_is_valid(matching: &Matching, syndrome: &Array1<u8>) {
     let soft = matching.decode_gap(syndrome.view()).unwrap();
@@ -44,7 +44,7 @@ fn gap_batch_matches_single_shots_with_and_without_correlations() {
          error(0.2) D3\n",
     )
     .unwrap();
-    let shots = array![[0_u8, 0, 0, 0], [1, 0, 1, 0], [0, 1, 0, 1]];
+    let shots = array![[0_u8, 0, 0, 0], [1, 0, 1, 0], [0, 1, 0, 1], [0, 0, 0, 0]];
 
     for enable_correlations in [false, true] {
         let matching =
@@ -81,6 +81,41 @@ fn gap_inference_handles_rotated_x_and_z_memory_graphs() {
             for row in detectors.outer_iter() {
                 let syndrome = Array1::from_iter(row.iter().map(|bit| u8::from(*bit)));
                 assert_gap_is_valid(&matching, &syndrome);
+            }
+        }
+    }
+}
+
+#[test]
+fn gap_preserves_the_hard_decoder_prediction() {
+    for task in [
+        "surface_code:rotated_memory_x",
+        "surface_code:rotated_memory_z",
+    ] {
+        let circuit =
+            stim::Circuit::generated_with_noise(task, 3, 3, 0.01, 0.01, 0.01, 0.01).unwrap();
+        let dem = circuit
+            .detector_error_model_with_options(true, true, false, 0.0, false, false)
+            .unwrap();
+        let mut sampler = dem.compile_sampler_with_seed(7);
+        let (detectors, _, _) = sampler.sample(512);
+
+        for enable_correlations in [false, true] {
+            let matching =
+                Matching::from_detector_error_model_with_options(&dem, enable_correlations)
+                    .unwrap();
+            let options = DecodeOptions::new().with_enable_correlations(enable_correlations);
+            for row in detectors.outer_iter() {
+                let syndrome = Array1::from_iter(row.iter().map(|bit| u8::from(*bit)));
+                let hard = matching
+                    .decode_with_options(syndrome.view(), options)
+                    .unwrap();
+                let gap = matching.decode_gap(syndrome.view()).unwrap();
+
+                assert_eq!(
+                    gap.prediction, hard.prediction,
+                    "{task}, correlations={enable_correlations}"
+                );
             }
         }
     }

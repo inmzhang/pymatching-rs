@@ -25,9 +25,9 @@ PyMatching:
 * `Matching::decode_gap` decodes one syndrome
 * `Matching::decode_gap_batch` decodes a batch of syndromes
 
-For each logical observable, GAP compares the minimum correction weight in
-both homology classes. It returns the lower-weight class as a hard prediction
-and the absolute weight difference as its confidence gap.
+For each logical observable, GAP returns exactly the underlying hard decoder's
+prediction, solves the complementary homology class, and reports the absolute
+weight difference as its confidence gap.
 
 Logical cuts are inferred from graph fault IDs, so GAP is basis agnostic and
 works for both X- and Z-memory decoding. It uses correlated matching

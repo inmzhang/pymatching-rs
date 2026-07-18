@@ -61,10 +61,9 @@ impl Matching {
 
     /// Decodes both logical classes and returns a hard prediction plus GAP.
     ///
-    /// For each logical observable, the decoder compares the minimum correction
-    /// weight in class zero with the minimum correction weight in class one.
-    /// The prediction is the lower-weight class (zero wins a tie), and `gaps`
-    /// contains the absolute weight differences.
+    /// The prediction is exactly the underlying hard decoder's prediction. For
+    /// each logical observable, the decoder also solves the complementary class,
+    /// and `gaps` contains the absolute difference between the two weights.
     ///
     /// Logical cuts are inferred from edge fault ids. Detector coordinates and
     /// Pauli-basis annotations are not used, so the same method handles X- and

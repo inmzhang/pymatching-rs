@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -40,8 +41,10 @@ auto to_pm_merge_strategy(::MergeStrategy merge_strategy) -> pm::MERGE_STRATEGY 
   throw std::invalid_argument("unsupported merge strategy");
 }
 
-auto collect_detection_events(pm::UserGraph& graph, rust::Slice<const std::uint8_t> syndrome)
-    -> std::vector<std::uint64_t> {
+void collect_detection_events(
+    pm::UserGraph& graph,
+    rust::Slice<const std::uint8_t> syndrome,
+    std::vector<std::uint64_t>& detection_events) {
   const auto num_detectors = graph.get_num_detectors();
   if (syndrome.size() != num_detectors) {
     throw std::invalid_argument(
@@ -49,8 +52,7 @@ auto collect_detection_events(pm::UserGraph& graph, rust::Slice<const std::uint8
         ") must match the number of detectors (" + std::to_string(num_detectors) + ")");
   }
 
-  std::vector<std::uint64_t> detection_events;
-  detection_events.reserve(syndrome.size());
+  detection_events.clear();
   for (std::size_t detector = 0; detector < syndrome.size(); detector++) {
     auto value = syndrome[detector];
     if (value > 1) {
@@ -60,6 +62,12 @@ auto collect_detection_events(pm::UserGraph& graph, rust::Slice<const std::uint8
       detection_events.push_back(static_cast<std::uint64_t>(detector));
     }
   }
+}
+
+auto collect_detection_events(pm::UserGraph& graph, rust::Slice<const std::uint8_t> syndrome)
+    -> std::vector<std::uint64_t> {
+  std::vector<std::uint64_t> detection_events;
+  collect_detection_events(graph, syndrome, detection_events);
   return detection_events;
 }
 
@@ -82,6 +90,12 @@ struct GapState {
 struct GapNativeResult {
   std::vector<std::uint8_t> prediction;
   std::vector<double> gaps;
+};
+
+struct GapScratch {
+  std::vector<std::uint64_t> events;
+  std::vector<std::uint64_t> branch_events;
+  std::vector<std::uint8_t> alternate_prediction;
 };
 
 auto component_observable_parity(
@@ -231,11 +245,12 @@ auto make_gap_state(
   return state;
 }
 
-auto gap_branch_events(
+void gap_branch_events(
     const GapState& state,
     const std::vector<std::uint64_t>& events,
-    std::uint8_t logical_class) -> std::vector<std::uint64_t> {
-  auto branch_events = events;
+    std::uint8_t logical_class,
+    std::vector<std::uint64_t>& branch_events) {
+  branch_events.assign(events.begin(), events.end());
   std::uint8_t event_count_parity = 0;
   std::uint8_t event_potential_parity = 0;
   for (auto detector : events) {
@@ -252,20 +267,19 @@ auto gap_branch_events(
     branch_events.push_back(state.virtual_zero);
     branch_events.push_back(state.virtual_one);
   }
-  return branch_events;
 }
 
 auto decode_gap_branch(
     pm::UserGraph& graph,
     const std::vector<std::uint64_t>& events,
-    bool enable_correlations)
-    -> std::pair<std::vector<std::uint8_t>, double> {
+    bool enable_correlations,
+    std::vector<std::uint8_t>& prediction) -> double {
   auto& mwpm = enable_correlations ? graph.get_mwpm_with_search_graph() : graph.get_mwpm();
-  std::vector<std::uint8_t> prediction(graph.get_num_observables(), 0);
+  prediction.assign(graph.get_num_observables(), 0);
   pm::total_weight_int weight = 0;
   pm::decode_detection_events(
       mwpm, events, prediction.data(), weight, enable_correlations);
-  return {std::move(prediction), static_cast<double>(weight) / mwpm.flooder.graph.normalising_constant};
+  return static_cast<double>(weight) / mwpm.flooder.graph.normalising_constant;
 }
 
 void validate_batch_shape(pm::UserGraph& graph, std::size_t num_rows, std::size_t num_cols, bool bit_packed_shots) {
@@ -379,12 +393,13 @@ auto with_locked_noise_rng(const Body& body) -> decltype(body()) {
 }  // namespace
 
 struct MatchingHandle::Impl {
-  auto decode_gap_native(rust::Slice<const std::uint8_t> syndrome) -> GapNativeResult;
+  auto decode_gap_native(rust::Slice<const std::uint8_t> syndrome) -> const GapNativeResult&;
 
   void invalidate_gap_source() {
     dem_text.clear();
     gap_states.clear();
     gap_states_initialized = false;
+    empty_gap_result.reset();
   }
 
   void ensure_min_num_observables(const rust::Vec<std::uint64_t>& fault_ids) {
@@ -463,6 +478,9 @@ struct MatchingHandle::Impl {
   bool correlations_enabled = false;
   mutable bool gap_states_initialized = false;
   mutable std::vector<std::unique_ptr<GapState>> gap_states;
+  GapScratch gap_scratch;
+  GapNativeResult gap_result;
+  std::optional<GapNativeResult> empty_gap_result;
 };
 
 MatchingHandle::MatchingHandle() : impl_(std::make_unique<Impl>()) {}
@@ -470,7 +488,7 @@ MatchingHandle::MatchingHandle() : impl_(std::make_unique<Impl>()) {}
 MatchingHandle::~MatchingHandle() = default;
 
 auto MatchingHandle::Impl::decode_gap_native(
-    rust::Slice<const std::uint8_t> syndrome) -> GapNativeResult {
+    rust::Slice<const std::uint8_t> syndrome) -> const GapNativeResult& {
   if (dem_text.empty()) {
     throw std::invalid_argument(
         "gap decoding requires an unmodified detector error model");
@@ -484,27 +502,42 @@ auto MatchingHandle::Impl::decode_gap_native(
     }
     gap_states_initialized = true;
   }
-  auto events = collect_detection_events(graph, syndrome);
+  collect_detection_events(graph, syndrome, gap_scratch.events);
+  if (gap_scratch.events.empty() && empty_gap_result.has_value()) {
+    return *empty_gap_result;
+  }
+  // Preserve the native hard decision and spend the second solve only on its complement.
+  const auto hard_weight = decode_gap_branch(
+      graph,
+      gap_scratch.events,
+      correlations_enabled,
+      gap_result.prediction);
 
-  GapNativeResult result;
-  result.prediction.reserve(gap_states.size());
-  result.gaps.reserve(gap_states.size());
+  gap_result.gaps.clear();
+  gap_result.gaps.reserve(gap_states.size());
   for (std::size_t observable = 0; observable < gap_states.size(); observable++) {
     auto& gap_state = *gap_states[observable];
-    double class_weights[2] = {0, 0};
-    for (std::uint8_t logical_class = 0; logical_class < 2; logical_class++) {
-      const auto branch_events = gap_branch_events(gap_state, events, logical_class);
-      auto [prediction, weight] = decode_gap_branch(
-          gap_state.graph, branch_events, correlations_enabled);
-      if (prediction[observable] != logical_class) {
-        throw std::logic_error("gap boundary inference returned the wrong logical class");
-      }
-      class_weights[logical_class] = weight;
+    const auto alternate_class = gap_result.prediction[observable] ^ 1;
+    gap_branch_events(
+        gap_state,
+        gap_scratch.events,
+        alternate_class,
+        gap_scratch.branch_events);
+    const auto alternate_weight = decode_gap_branch(
+        gap_state.graph,
+        gap_scratch.branch_events,
+        correlations_enabled,
+        gap_scratch.alternate_prediction);
+    if (gap_scratch.alternate_prediction[observable] != alternate_class) {
+      throw std::logic_error("gap boundary inference returned the wrong logical class");
     }
-    result.prediction.push_back(class_weights[0] <= class_weights[1] ? 0 : 1);
-    result.gaps.push_back(std::abs(class_weights[1] - class_weights[0]));
+    gap_result.gaps.push_back(std::abs(alternate_weight - hard_weight));
   }
-  return result;
+  if (gap_scratch.events.empty()) {
+    empty_gap_result = gap_result;
+    return *empty_gap_result;
+  }
+  return gap_result;
 }
 
 std::unique_ptr<MatchingHandle> matching_from_detector_error_model_text(
@@ -639,7 +672,7 @@ rust::Vec<std::uint8_t> matching_decode(
 ::GapDecodeResult matching_decode_gap(
     const MatchingHandle& matching,
     rust::Slice<const std::uint8_t> syndrome) {
-  auto decoded = matching.impl_->decode_gap_native(syndrome);
+  const auto& decoded = matching.impl_->decode_gap_native(syndrome);
   ::GapDecodeResult result;
   result.prediction = to_rust_vec(decoded.prediction);
   result.gaps = to_rust_vec(decoded.gaps);
@@ -674,7 +707,7 @@ rust::Vec<std::uint8_t> matching_decode(
   for (std::size_t row = 0; row < rows; row++) {
     const auto syndrome = rust::Slice<const std::uint8_t>(
         shots.data() + row * cols, cols);
-    auto decoded = matching.impl_->decode_gap_native(syndrome);
+    const auto& decoded = matching.impl_->decode_gap_native(syndrome);
     for (auto bit : decoded.prediction) result.predictions.push_back(bit);
     for (auto gap : decoded.gaps) result.gaps.push_back(gap);
   }
