@@ -1,11 +1,11 @@
 [workspace]
-members = ["crates/pymatching", "crates/pymatching-cxx"]
+members = ["benchmark", "crates/pymatching", "crates/pymatching-cxx"]
 resolver = "2"
 
 [workspace.package]
 edition = "2021"
 license = "Apache-2.0"
-repository = "https://github.com/inm/pymatching-rs"
+repository = "https://github.com/inmzhang/pymatching-rs"
 
 [workspace.metadata.pymatching]
 upstream_url = "https://github.com/oscarhiggott/PyMatching.git"

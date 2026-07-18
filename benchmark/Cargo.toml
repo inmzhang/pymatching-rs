@@ -1,0 +1,11 @@
+[package]
+name = "pymatching-benchmark"
+version = "0.0.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+ndarray = "0.17.2"
+pymatching = { path = "../crates/pymatching", version = "0.1.0" }
+pymatching-cxx = { path = "../crates/pymatching-cxx", version = "0.1.0" }
+stim = "0.4.5"

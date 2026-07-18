@@ -2,53 +2,120 @@ name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  release:
+  release-plz-pr:
+    if: github.repository_owner == 'inmzhang'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
           submodules: recursive
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - uses: dtolnay/rust-toolchain@stable
+      - name: Open release PR
+        uses: release-plz/action@v0.5
         with:
-          components: clippy, rustfmt
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  prebuilt-static-libs:
+    if: github.repository_owner == 'inmzhang'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            lib_name: libpymatching.a
+            asset: pymatching-cxx-libpymatching-x86_64-unknown-linux-gnu.a
+          - os: ubuntu-22.04-arm
+            lib_name: libpymatching.a
+            asset: pymatching-cxx-libpymatching-aarch64-unknown-linux-gnu.a
+          - os: macos-15
+            lib_name: libpymatching.a
+            asset: pymatching-cxx-libpymatching-aarch64-apple-darwin.a
+          - os: windows-2022
+            lib_name: pymatching.lib
+            asset: pymatching-cxx-libpymatching-x86_64-pc-windows-msvc.lib
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Resolve Stim vendor dir
+      - name: Build static PyMatching library
         shell: bash
+        env:
+          PYMATCHING_RS_BUILD_FROM_SOURCE: "1"
         run: |
           set -euo pipefail
-          cargo fetch
-          STIM_VENDOR_DIR="$(python -m tools.pymatching_api_inventory --stim-vendor-dir)"
-          echo "PYMATCHING_RS_STIM_VENDOR_DIR=$STIM_VENDOR_DIR" >> "$GITHUB_ENV"
-      - name: Verify release inputs
-        run: |
-          cargo fmt --all --check
-          cargo clippy --workspace --all-targets --all-features -- -D warnings
-          cargo test --workspace --all-features
-          cargo test --doc -p pymatching
-          python -m unittest tools.tests.test_pymatching_api_inventory tools.tests.test_pymatching_rust_parity_audit
-          python -m tools.pymatching_rust_parity_audit
-          git diff --check
-      - name: Install git-cliff
-        run: cargo install git-cliff --locked
-      - name: Generate release notes
-        run: git-cliff --config cliff.toml --current --strip header > RELEASE_NOTES.md
-      - name: Package workspace crates
-        run: |
-          cargo package -p pymatching --allow-dirty
-          cargo package -p pymatching-cxx --allow-dirty
-      - name: Publish GitHub release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+          cargo build --release -p pymatching-cxx
+          LIB_PATH="$(find target/release/build -path "*/out/${{ matrix.lib_name }}" -print -quit)"
+          test -n "$LIB_PATH"
+          mkdir -p dist
+          cp "$LIB_PATH" "dist/${{ matrix.asset }}"
+          python -c "import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(p.read_bytes()).hexdigest(), p.name)" "dist/${{ matrix.asset }}" > "dist/${{ matrix.asset }}.sha256"
+      - uses: actions/upload-artifact@v7
         with:
-          body_path: RELEASE_NOTES.md
+          name: ${{ matrix.asset }}
+          path: dist/*
+
+  release-plz-release:
+    if: github.repository_owner == 'inmzhang'
+    needs: [prebuilt-static-libs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: crates-io
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+      - name: Prepare release assets
+        run: |
+          mkdir -p dist
+          find release-assets -type f -name 'pymatching-cxx-libpymatching-*' ! -name '*.sha256' -exec cp {} dist/ \;
+          find release-assets -type f -name '*.sha256' -exec cat {} \; | sort -k2 > crates/pymatching-cxx/prebuilt-sha256.txt
+          cp crates/pymatching-cxx/prebuilt-sha256.txt dist/pymatching-cxx-prebuilt-sha256.txt
+      - name: Smoke test Linux prebuilt asset
+        env:
+          PYMATCHING_RS_PREBUILT_DIR: ${{ github.workspace }}/dist
+        run: cargo test -p pymatching-cxx --test linux_smoke
+      - name: Publish crates and tag release
+        id: release
+        uses: release-plz/action@v0.5
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      - name: Upload prebuilt assets
+        if: steps.release.outputs.releases_created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "pymatching") | .version')" dist/* --clobber

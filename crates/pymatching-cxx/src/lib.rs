@@ -1,3 +1,5 @@
+use stim_cxx as _;
+
 #[cxx::bridge]
 mod ffi {
     #[repr(u8)]

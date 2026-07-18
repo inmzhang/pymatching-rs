@@ -1,5 +1,3 @@
-src/pymatching/sparse_blossom/driver/user_graph.cc
-src/pymatching/sparse_blossom/driver/mwpm_decoding.cc
 src/pymatching/sparse_blossom/flooder/graph.cc
 src/pymatching/sparse_blossom/flooder/detector_node.cc
 src/pymatching/sparse_blossom/flooder/graph_fill_region.cc
@@ -12,5 +10,6 @@ src/pymatching/sparse_blossom/matcher/alternating_tree.cc
 src/pymatching/sparse_blossom/matcher/mwpm.cc
 src/pymatching/sparse_blossom/tracker/flood_check_event.cc
 src/pymatching/sparse_blossom/search/search_detector_node.cc
+src/pymatching/sparse_blossom/search/search_graph.cc
 src/pymatching/sparse_blossom/search/search_flooder.cc
 src/pymatching/rand/rand_gen.cc

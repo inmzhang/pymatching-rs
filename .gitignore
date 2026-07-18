@@ -1,5 +1,4 @@
 # Local agent workflow artifacts
-/docs/superpowers/
 /.codex/
 /.agents/
 /.worktrees/
@@ -9,5 +8,6 @@
 
 # Local build and cache artifacts
 /target/
+/tmp/
 /Cargo.lock
 __pycache__/

@@ -131,30 +131,7 @@ GAP returns a hard prediction and an absolute class-weight gap for every
 `(shot, observable)` pair. It infers logical cuts from graph fault IDs and does
 not require a Pauli-basis option.
 
-## Build requirements
+## Native build
 
-The C++ bridge currently expects `PYMATCHING_RS_STIM_VENDOR_DIR` to point at the
-`vendor/stim` directory from the `stim-cxx` crate. In this development
-environment it can be resolved with:
-
-```bash
-export PYMATCHING_RS_STIM_VENDOR_DIR="$(python -m tools.pymatching_api_inventory --stim-vendor-dir)"
-```
-
-CI resolves the same directory dynamically after `cargo fetch`.
-
-## Parity notes
-
-The crate intentionally does not mirror every Python API surface exactly. The
-largest deliberate gaps today are:
-
-- Python-only plotting and CLI helpers such as `Matching.draw` and `pymatching.cli`
-- NetworkX-specific import/export helpers
-- Python RNG helpers exposed from `pymatching._cpp_pymatching`
-
-The local upstream API snapshot lives at `docs/upstream/pymatching-api.html`,
-and the parity audit can be run with:
-
-```bash
-python -m tools.pymatching_rust_parity_audit
-```
+The C++ bridge discovers the matching Stim headers from the shared `stim-cxx`
+dependency automatically. No include-path environment variable is required.

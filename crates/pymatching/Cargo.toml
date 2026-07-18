@@ -2,6 +2,11 @@
 name = "pymatching"
 version = "0.1.0"
 edition = "2021"
+license.workspace = true
+repository.workspace = true
+description = "Safe Rust bindings for the PyMatching quantum error-correction decoder"
+readme = "README.md"
+documentation = "https://docs.rs/pymatching"
 
 [features]
 default = []
@@ -11,7 +16,7 @@ rustworkx = ["dep:rustworkx-core"]
 [dependencies]
 cxx = "1"
 ndarray = "0.17.2"
-pymatching-cxx = { path = "../pymatching-cxx" }
+pymatching-cxx = { path = "../pymatching-cxx", version = "0.1.0" }
 rustworkx-core = { version = "0.17", optional = true }
 sprs = { version = "0.11", optional = true }
 stim = "0.4.5"

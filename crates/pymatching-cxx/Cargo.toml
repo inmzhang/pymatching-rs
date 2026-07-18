@@ -2,35 +2,55 @@
 name = "pymatching-cxx"
 version = "0.1.0"
 edition = "2021"
+license.workspace = true
+repository.workspace = true
+description = "Low-level C++ bridge crate for the safe pymatching Rust bindings"
+readme = "README.md"
+documentation = "https://docs.rs/pymatching-cxx"
 include = [
     "Cargo.toml",
     "README.md",
     "build.rs",
+    "prebuilt-sha256.txt",
     "include/**",
     "src/**",
     "vendor/pymatching_source_files.txt",
+    "vendor/pymatching/LICENSE",
     "vendor/pymatching/src/pymatching/rand/rand_gen.h",
+    "vendor/pymatching/src/pymatching/rand/rand_gen.cc",
     "vendor/pymatching/src/pymatching/sparse_blossom/arena.h",
     "vendor/pymatching/src/pymatching/sparse_blossom/ints.h",
     "vendor/pymatching/src/pymatching/sparse_blossom/driver/*.h",
     "vendor/pymatching/src/pymatching/sparse_blossom/driver/user_graph.cc",
     "vendor/pymatching/src/pymatching/sparse_blossom/driver/mwpm_decoding.cc",
     "vendor/pymatching/src/pymatching/sparse_blossom/flooder/*.h",
+    "vendor/pymatching/src/pymatching/sparse_blossom/flooder/detector_node.cc",
     "vendor/pymatching/src/pymatching/sparse_blossom/flooder/graph.cc",
+    "vendor/pymatching/src/pymatching/sparse_blossom/flooder/graph_fill_region.cc",
     "vendor/pymatching/src/pymatching/sparse_blossom/flooder/graph_flooder.cc",
+    "vendor/pymatching/src/pymatching/sparse_blossom/flooder/match.cc",
     "vendor/pymatching/src/pymatching/sparse_blossom/flooder_matcher_interop/*.h",
+    "vendor/pymatching/src/pymatching/sparse_blossom/flooder_matcher_interop/compressed_edge.cc",
+    "vendor/pymatching/src/pymatching/sparse_blossom/flooder_matcher_interop/mwpm_event.cc",
+    "vendor/pymatching/src/pymatching/sparse_blossom/flooder_matcher_interop/region_edge.cc",
     "vendor/pymatching/src/pymatching/sparse_blossom/flooder_matcher_interop/varying.inl",
     "vendor/pymatching/src/pymatching/sparse_blossom/matcher/*.h",
+    "vendor/pymatching/src/pymatching/sparse_blossom/matcher/alternating_tree.cc",
     "vendor/pymatching/src/pymatching/sparse_blossom/matcher/mwpm.cc",
     "vendor/pymatching/src/pymatching/sparse_blossom/search/*.h",
+    "vendor/pymatching/src/pymatching/sparse_blossom/search/search_detector_node.cc",
+    "vendor/pymatching/src/pymatching/sparse_blossom/search/search_graph.cc",
     "vendor/pymatching/src/pymatching/sparse_blossom/search/search_flooder.cc",
     "vendor/pymatching/src/pymatching/sparse_blossom/tracker/*.h",
+    "vendor/pymatching/src/pymatching/sparse_blossom/tracker/flood_check_event.cc",
     "!vendor/pymatching/README.md",
     "!vendor/pymatching/benchmarks/**",
 ]
 
 [dependencies]
 cxx = "1"
+stim-cxx = "0.4.5"
 
 [build-dependencies]
+cc = "1"
 cxx-build = "1"

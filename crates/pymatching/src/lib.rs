@@ -49,6 +49,12 @@
 //! [`DecodeOptions::with_enable_correlations`]. GAP follows the construction
 //! setting automatically and remains basis agnostic: logical cuts are inferred
 //! from graph fault ids.
+//!
+//! # Stim interop
+//!
+//! Stim-backed constructors accept the safe Rust [`stim::Circuit`] and
+//! [`stim::DetectorErrorModel`] types directly. Their C++ representation stays
+//! private to the FFI boundary.
 
 #![warn(missing_docs, rustdoc::broken_intra_doc_links)]
 
